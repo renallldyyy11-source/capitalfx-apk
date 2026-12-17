@@ -16,12 +16,13 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android Build Tools & Platform
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Prepare CapitalFX WebView Project
         run: |
@@ -145,9 +146,10 @@ jobs:
 
       - name: Generate HD Launcher Icons from GitHub Pages
         run: |
-          python3 -m pip install -q pillow
+          python3 -m venv .venv
+          .venv/bin/pip install -q pillow
           curl -fsSL "https://renallldyyy11-source.github.io/capitalforex/icon-512.png" -o icon-src.png
-          python3 - << 'PY'
+          .venv/bin/python - << 'PY'
           from PIL import Image
           im = Image.open("icon-src.png").convert("RGBA")
           sizes = {
@@ -163,8 +165,8 @@ jobs:
 
       - name: Compile, Package & Sign CapitalFX.apk
         run: |
-          BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
-          ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/android-34/android.jar"
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
 
           "$BT/aapt2" compile --dir app/res -o app/compiled_res.zip
           "$BT/aapt2" link \
