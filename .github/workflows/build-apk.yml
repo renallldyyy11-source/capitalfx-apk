@@ -27,7 +27,7 @@ jobs:
       - name: Prepare CapitalFX WebView Project
         run: |
           mkdir -p app/src/com/renallldyyy/capitalfx
-          mkdir -p app/res/values app/res/values-v31 app/res/mipmap-anydpi-v26
+          mkdir -p app/res/values app/res/values-v31 app/res/mipmap-anydpi-v26 app/res/drawable-nodpi
           mkdir -p app/res/mipmap-mdpi app/res/mipmap-hdpi app/res/mipmap-xhdpi app/res/mipmap-xxhdpi app/res/mipmap-xxxhdpi
           mkdir -p app/gen app/obj app/dex_out
 
@@ -98,7 +98,7 @@ jobs:
                   <item name="android:windowLightStatusBar">false</item>
                   <item name="android:windowSplashScreenBackground">@color/obsidian_bg</item>
                   <item name="android:windowSplashScreenIconBackgroundColor">@color/obsidian_bg</item>
-                  <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+                  <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
               </style>
           </resources>
           EOF
@@ -178,26 +178,32 @@ jobs:
           }
           EOF
 
-      - name: Generate HD Launcher & Adaptive Icons
+      - name: Generate HD Launcher, Adaptive & Splash Icons
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -q pillow
           curl -fsSL "https://renallldyyy11-source.github.io/capitalforex/icon-512.png" -o icon-src.png
           .venv/bin/python - << 'PY'
-          from PIL import Image
+          from PIL import Image, ImageFilter
 
           im = Image.open("icon-src.png").convert("RGBA")
           w, h = im.size
-          # Crop tightly around the CFX emblem
           gray = im.convert("L")
           bbox = gray.point(lambda x: 255 if x > 14 else 0).getbbox()
-          pad = 4
+          pad = 3
           if bbox:
               box = (max(0, bbox[0] - pad), max(0, bbox[1] - pad), min(w, bbox[2] + pad), min(h, bbox[3] + pad))
               emblem = im.crop(box)
           else:
               emblem = im
 
+          def crisp_resize(src, target_px, sharp=True):
+              out = src.resize((target_px, target_px), Image.Resampling.LANCZOS)
+              if sharp:
+                  out = out.filter(ImageFilter.UnsharpMask(radius=1.1, percent=135, threshold=2))
+              return out
+
+          # Legacy launcher icons
           legacy_sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
@@ -208,11 +214,12 @@ jobs:
           for folder, sz in legacy_sizes.items():
               bg = Image.new("RGBA", (sz, sz), (3, 3, 5, 255))
               inner = int(sz * 0.90)
-              scaled = emblem.resize((inner, inner), Image.Resampling.LANCZOS)
+              scaled = crisp_resize(emblem, inner)
               pos = ((sz - inner) // 2, (sz - inner) // 2)
               bg.paste(scaled, pos, scaled)
               bg.save(f"app/res/{folder}/ic_launcher.png", "PNG")
 
+          # Adaptive icon foreground (crisp safe-zone)
           fg_sizes = {
               "mipmap-mdpi": 108,
               "mipmap-hdpi": 162,
@@ -222,17 +229,27 @@ jobs:
           }
           for folder, sz in fg_sizes.items():
               canvas = Image.new("RGBA", (sz, sz), (3, 3, 5, 255))
-              inner = int(sz * 0.58)
-              scaled = emblem.resize((inner, inner), Image.Resampling.LANCZOS)
+              inner = int(sz * 0.62)
+              scaled = crisp_resize(emblem, inner)
               pos = ((sz - inner) // 2, (sz - inner) // 2)
               canvas.paste(scaled, pos, scaled)
               canvas.save(f"app/res/{folder}/ic_launcher_foreground.png", "PNG")
+
+          # High-res nodpi Splash Screen icon (no density downscaling)
+          splash_sz = 768
+          splash_canvas = Image.new("RGBA", (splash_sz, splash_sz), (3, 3, 5, 255))
+          splash_inner = int(splash_sz * 0.62)
+          splash_emblem = crisp_resize(emblem, splash_inner)
+          pos = ((splash_sz - splash_inner) // 2, (splash_sz - splash_inner) // 2)
+          splash_canvas.paste(splash_emblem, pos, splash_emblem)
+          splash_canvas.save("app/res/drawable-nodpi/splash_logo.png", "PNG", optimize=True)
           PY
 
       - name: Compile, Package & Sign CapitalFX.apk
         run: |
           BT="$ANDROID_HOME/build-tools/34.0.0"
-          ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/android-34/android.jar"
+          if [ -z "${ANDROID_SDK_ROOT:-}" ]; then ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"; fi
 
           "$BT/aapt2" compile --dir app/res -o app/compiled_res.zip
           "$BT/aapt2" link \
@@ -242,8 +259,8 @@ jobs:
             --java app/gen \
             --min-sdk-version 24 \
             --target-sdk-version 34 \
-            --version-code 2 \
-            --version-name 1.1 \
+            --version-code 3 \
+            --version-name 1.2 \
             --auto-add-overlay \
             app/compiled_res.zip
 
