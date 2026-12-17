@@ -27,7 +27,7 @@ jobs:
       - name: Prepare CapitalFX WebView Project
         run: |
           mkdir -p app/src/com/renallldyyy/capitalfx
-          mkdir -p app/res/values
+          mkdir -p app/res/values app/res/values-v31 app/res/mipmap-anydpi-v26
           mkdir -p app/res/mipmap-mdpi app/res/mipmap-hdpi app/res/mipmap-xhdpi app/res/mipmap-xxhdpi app/res/mipmap-xxxhdpi
           mkdir -p app/gen app/obj app/dex_out
 
@@ -42,7 +42,7 @@ jobs:
               <application
                   android:label="@string/app_name"
                   android:icon="@mipmap/ic_launcher"
-                  android:roundIcon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
                   android:theme="@style/AppTheme"
                   android:hardwareAccelerated="true"
                   android:allowBackup="true"
@@ -62,6 +62,13 @@ jobs:
           </manifest>
           EOF
 
+          cat << 'EOF' > app/res/values/colors.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="obsidian_bg">#030305</color>
+          </resources>
+          EOF
+
           cat << 'EOF' > app/res/values/strings.xml
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
@@ -73,13 +80,38 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <style name="AppTheme" parent="android:Theme.DeviceDefault.NoActionBar">
-                  <item name="android:windowBackground">#030305</item>
-                  <item name="android:statusBarColor">#030305</item>
-                  <item name="android:navigationBarColor">#030305</item>
+                  <item name="android:windowBackground">@color/obsidian_bg</item>
+                  <item name="android:statusBarColor">@color/obsidian_bg</item>
+                  <item name="android:navigationBarColor">@color/obsidian_bg</item>
                   <item name="android:windowLightStatusBar">false</item>
               </style>
           </resources>
           EOF
+
+          cat << 'EOF' > app/res/values-v31/styles.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="android:Theme.DeviceDefault.NoActionBar">
+                  <item name="android:windowBackground">@color/obsidian_bg</item>
+                  <item name="android:statusBarColor">@color/obsidian_bg</item>
+                  <item name="android:navigationBarColor">@color/obsidian_bg</item>
+                  <item name="android:windowLightStatusBar">false</item>
+                  <item name="android:windowSplashScreenBackground">@color/obsidian_bg</item>
+                  <item name="android:windowSplashScreenIconBackgroundColor">@color/obsidian_bg</item>
+                  <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+              </style>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/res/mipmap-anydpi-v26/ic_launcher.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/obsidian_bg" />
+              <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+          </adaptive-icon>
+          EOF
+
+          cp app/res/mipmap-anydpi-v26/ic_launcher.xml app/res/mipmap-anydpi-v26/ic_launcher_round.xml
 
           cat << 'EOF' > app/src/com/renallldyyy/capitalfx/MainActivity.java
           package com.renallldyyy.capitalfx;
@@ -144,23 +176,55 @@ jobs:
           }
           EOF
 
-      - name: Generate HD Launcher Icons from GitHub Pages
+      - name: Generate HD Launcher & Adaptive Icons
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -q pillow
           curl -fsSL "https://renallldyyy11-source.github.io/capitalforex/icon-512.png" -o icon-src.png
           .venv/bin/python - << 'PY'
           from PIL import Image
+
           im = Image.open("icon-src.png").convert("RGBA")
-          sizes = {
+          w, h = im.size
+          # Crop tightly around the CFX emblem
+          gray = im.convert("L")
+          bbox = gray.point(lambda x: 255 if x > 14 else 0).getbbox()
+          pad = 4
+          if bbox:
+              box = (max(0, bbox[0] - pad), max(0, bbox[1] - pad), min(w, bbox[2] + pad), min(h, bbox[3] + pad))
+              emblem = im.crop(box)
+          else:
+              emblem = im
+
+          legacy_sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
               "mipmap-xhdpi": 96,
               "mipmap-xxhdpi": 144,
               "mipmap-xxxhdpi": 192,
           }
-          for folder, sz in sizes.items():
-              im.resize((sz, sz), Image.Resampling.LANCZOS).save(f"app/res/{folder}/ic_launcher.png", "PNG")
+          for folder, sz in legacy_sizes.items():
+              bg = Image.new("RGBA", (sz, sz), (3, 3, 5, 255))
+              inner = int(sz * 0.90)
+              scaled = emblem.resize((inner, inner), Image.Resampling.LANCZOS)
+              pos = ((sz - inner) // 2, (sz - inner) // 2)
+              bg.paste(scaled, pos, scaled)
+              bg.save(f"app/res/{folder}/ic_launcher.png", "PNG")
+
+          fg_sizes = {
+              "mipmap-mdpi": 108,
+              "mipmap-hdpi": 162,
+              "mipmap-xhdpi": 216,
+              "mipmap-xxhdpi": 324,
+              "mipmap-xxxhdpi": 432,
+          }
+          for folder, sz in fg_sizes.items():
+              canvas = Image.new("RGBA", (sz, sz), (3, 3, 5, 255))
+              inner = int(sz * 0.58)
+              scaled = emblem.resize((inner, inner), Image.Resampling.LANCZOS)
+              pos = ((sz - inner) // 2, (sz - inner) // 2)
+              canvas.paste(scaled, pos, scaled)
+              canvas.save(f"app/res/{folder}/ic_launcher_foreground.png", "PNG")
           PY
 
       - name: Compile, Package & Sign CapitalFX.apk
@@ -176,8 +240,8 @@ jobs:
             --java app/gen \
             --min-sdk-version 24 \
             --target-sdk-version 34 \
-            --version-code 1 \
-            --version-name 1.0 \
+            --version-code 2 \
+            --version-name 1.1 \
             --auto-add-overlay \
             app/compiled_res.zip
 
