@@ -143,6 +143,8 @@ jobs:
 
                   webView = new WebView(this);
                   webView.setBackgroundColor(Color.parseColor("#030305"));
+                  webView.setVerticalScrollBarEnabled(false);
+                  webView.setHorizontalScrollBarEnabled(false);
 
                   WebSettings settings = webView.getSettings();
                   settings.setJavaScriptEnabled(true);
