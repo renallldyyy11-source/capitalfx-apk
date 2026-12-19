@@ -1,19 +1,21 @@
 name: Build CapitalFX APK
 
 on:
-  workflow_dispatch:
   push:
     branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
 
       - name: Install Android Build Tools & Platform
@@ -24,17 +26,92 @@ jobs:
           yes | "$SDKMGR" --licenses > /dev/null || true
           "$SDKMGR" "platforms;android-34" "build-tools;34.0.0"
 
+      - name: Download & Prepare Clean HD Assets
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet pillow
+
+          mkdir -p raw_assets
+          CB="?v=${GITHUB_RUN_NUMBER:-1}"
+          curl -fsSL "https://renallldyyy11-source.github.io/capitalforex/Code_Generated_Image.png${CB}" -o raw_assets/img1.png
+          curl -fsSL "https://renallldyyy11-source.github.io/capitalforex/Code_Generated_Image%20(1).png${CB}" -o raw_assets/img2.png
+
+          mkdir -p app/res/drawable-mdpi app/res/drawable-hdpi app/res/drawable-xhdpi app/res/drawable-xxhdpi app/res/drawable-xxxhdpi
+          mkdir -p app/res/mipmap-mdpi app/res/mipmap-hdpi app/res/mipmap-xhdpi app/res/mipmap-xxhdpi app/res/mipmap-xxxhdpi
+          mkdir -p app/res/mipmap-anydpi-v26
+
+          .venv/bin/python - << 'EOF'
+          from PIL import Image
+          import os
+
+          im1 = Image.open("raw_assets/img1.png").convert("RGB")
+          im2 = Image.open("raw_assets/img2.png").convert("RGB")
+          print("img1:", im1.size, "img2:", im2.size)
+
+          # Auto-detect 1080x1080 (splash) vs 1024x1024 (icon)
+          if im1.size[0] >= 1070 and im2.size[0] < 1070:
+              splash_src, icon_src = im1, im2
+          elif im2.size[0] >= 1070 and im1.size[0] < 1070:
+              splash_src, icon_src = im2, im1
+          else:
+              splash_src, icon_src = im1, im2
+
+          # Multi-density splash_logo.png (Android 12+ 288dp icon container, NO UnsharpMask)
+          splash_sizes = {
+              "drawable-mdpi": 288,
+              "drawable-hdpi": 432,
+              "drawable-xhdpi": 576,
+              "drawable-xxhdpi": 864,
+              "drawable-xxxhdpi": 1080,
+          }
+          for folder, sz in splash_sizes.items():
+              out = splash_src.resize((sz, sz), Image.Resampling.LANCZOS)
+              out.save(f"app/res/{folder}/splash_logo.png", "PNG", optimize=True)
+
+          # Legacy launcher icons (NO UnsharpMask)
+          icon_sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder, sz in icon_sizes.items():
+              out = icon_src.resize((sz, sz), Image.Resampling.LANCZOS)
+              out.save(f"app/res/{folder}/ic_launcher.png", "PNG", optimize=True)
+              out.save(f"app/res/{folder}/ic_launcher_round.png", "PNG", optimize=True)
+
+          # Adaptive icon foreground (108dp canvas, emblem centered at ~66% safe zone)
+          fg_sizes = {
+              "mipmap-mdpi": 108,
+              "mipmap-hdpi": 162,
+              "mipmap-xhdpi": 216,
+              "mipmap-xxhdpi": 324,
+              "mipmap-xxxhdpi": 432,
+          }
+          for folder, canvas_sz in fg_sizes.items():
+              canvas = Image.new("RGB", (canvas_sz, canvas_sz), (3, 3, 5))
+              emblem_sz = int(round(canvas_sz * 0.68))
+              emblem = icon_src.resize((emblem_sz, emblem_sz), Image.Resampling.LANCZOS)
+              offset = (canvas_sz - emblem_sz) // 2
+              canvas.paste(emblem, (offset, offset))
+              canvas.save(f"app/res/{folder}/ic_launcher_foreground.png", "PNG", optimize=True)
+
+          print("Generated clean multi-density icons and splash assets.")
+          EOF
+
       - name: Prepare CapitalFX WebView Project
         run: |
           mkdir -p app/src/com/renallldyyy/capitalfx
-          mkdir -p app/res/values app/res/values-v31 app/res/mipmap-anydpi-v26 app/res/drawable-nodpi
-          mkdir -p app/res/mipmap-mdpi app/res/mipmap-hdpi app/res/mipmap-xhdpi app/res/mipmap-xxhdpi app/res/mipmap-xxxhdpi
+          mkdir -p app/res/values app/res/values-v31 app/res/drawable
           mkdir -p app/gen app/obj app/dex_out
 
           cat << 'EOF' > app/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="com.renallldyyy.capitalfx">
+              package="com.renallldyyy.capitalfx"
+              android:versionCode="5"
+              android:versionName="1.4">
 
               <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
               <uses-permission android:name="android.permission.INTERNET" />
@@ -76,14 +153,25 @@ jobs:
           </resources>
           EOF
 
+          cat << 'EOF' > app/res/drawable/splash_bg.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item android:drawable="@color/obsidian_bg" />
+              <item>
+                  <bitmap
+                      android:gravity="center"
+                      android:src="@drawable/splash_logo" />
+              </item>
+          </layer-list>
+          EOF
+
           cat << 'EOF' > app/res/values/styles.xml
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <style name="AppTheme" parent="android:Theme.DeviceDefault.NoActionBar">
-                  <item name="android:windowBackground">@color/obsidian_bg</item>
+                  <item name="android:windowBackground">@drawable/splash_bg</item>
                   <item name="android:statusBarColor">@color/obsidian_bg</item>
                   <item name="android:navigationBarColor">@color/obsidian_bg</item>
-                  <item name="android:windowLightStatusBar">false</item>
               </style>
           </resources>
           EOF
@@ -93,12 +181,11 @@ jobs:
           <resources>
               <style name="AppTheme" parent="android:Theme.DeviceDefault.NoActionBar">
                   <item name="android:windowBackground">@color/obsidian_bg</item>
+                  <item name="android:windowSplashScreenBackground">@color/obsidian_bg</item>
+                  <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
+                  <item name="android:windowSplashScreenIconBackgroundColor">@color/obsidian_bg</item>
                   <item name="android:statusBarColor">@color/obsidian_bg</item>
                   <item name="android:navigationBarColor">@color/obsidian_bg</item>
-                  <item name="android:windowLightStatusBar">false</item>
-                  <item name="android:windowSplashScreenBackground">@color/obsidian_bg</item>
-                  <item name="android:windowSplashScreenIconBackgroundColor">@color/obsidian_bg</item>
-                  <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
               </style>
           </resources>
           EOF
@@ -111,18 +198,21 @@ jobs:
           </adaptive-icon>
           EOF
 
-          cp app/res/mipmap-anydpi-v26/ic_launcher.xml app/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          cat << 'EOF' > app/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/obsidian_bg" />
+              <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+          </adaptive-icon>
+          EOF
 
           cat << 'EOF' > app/src/com/renallldyyy/capitalfx/MainActivity.java
           package com.renallldyyy.capitalfx;
 
           import android.app.Activity;
           import android.graphics.Color;
-          import android.os.Build;
           import android.os.Bundle;
-          import android.view.Window;
-          import android.webkit.CookieManager;
-          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
@@ -135,36 +225,43 @@ jobs:
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
 
-                  Window window = getWindow();
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                      window.setStatusBarColor(Color.parseColor("#030305"));
-                      window.setNavigationBarColor(Color.parseColor("#030305"));
-                  }
+                  getWindow().getDecorView().setBackgroundColor(Color.parseColor("#030305"));
 
                   webView = new WebView(this);
                   webView.setBackgroundColor(Color.parseColor("#030305"));
                   webView.setVerticalScrollBarEnabled(false);
                   webView.setHorizontalScrollBarEnabled(false);
+                  webView.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
 
-                  WebSettings settings = webView.getSettings();
-                  settings.setJavaScriptEnabled(true);
-                  settings.setDomStorageEnabled(true);
-                  settings.setDatabaseEnabled(true);
-                  settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-                  settings.setUseWideViewPort(true);
-                  settings.setLoadWithOverviewMode(true);
-                  settings.setSupportMultipleWindows(false);
+                  WebSettings s = webView.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setDatabaseEnabled(true);
+                  s.setAllowFileAccess(false);
+                  s.setSupportMultipleWindows(false);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setCacheMode(WebSettings.LOAD_DEFAULT);
 
-                  CookieManager.getInstance().setAcceptCookie(true);
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                      CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
-                  }
-
-                  webView.setWebViewClient(new WebViewClient());
-                  webView.setWebChromeClient(new WebChromeClient());
+                  webView.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                          return false;
+                      }
+                  });
 
                   setContentView(webView);
-                  webView.loadUrl(APP_URL);
+
+                  if (savedInstanceState == null) {
+                      webView.loadUrl(APP_URL);
+                  } else {
+                      webView.restoreState(savedInstanceState);
+                  }
+              }
+
+              @Override
+              protected void onSaveInstanceState(Bundle outState) {
+                  super.onSaveInstanceState(outState);
+                  webView.saveState(outState);
               }
 
               @Override
@@ -178,119 +275,49 @@ jobs:
           }
           EOF
 
-      - name: Generate Ultra-HD Launcher, Adaptive & Splash Icons
-        run: |
-          python3 -m venv .venv
-          .venv/bin/pip install -q pillow
-          curl -fsSL "https://renallldyyy11-source.github.io/capitalforex/Code_Generated_Image.png" -o img_a.png
-          curl -fsSL "https://renallldyyy11-source.github.io/capitalforex/Code_Generated_Image%20(1).png" -o img_b.png
-          .venv/bin/python - << 'PY'
-          from PIL import Image, ImageFilter
-
-          a = Image.open("img_a.png").convert("RGBA")
-          b = Image.open("img_b.png").convert("RGBA")
-
-          if a.size[0] >= 1070:
-              splash_src, icon_src = a, b
-          else:
-              splash_src, icon_src = b, a
-
-          print("Splash src:", splash_src.size, "Icon src:", icon_src.size)
-
-          # Save splash logo directly at native high resolution (zero upscaling)
-          splash_src.save("app/res/drawable-nodpi/splash_logo.png", "PNG", optimize=True)
-
-          # Crop tightly around emblem from icon_src for launcher icons
-          w, h = icon_src.size
-          gray = icon_src.convert("L")
-          bbox = gray.point(lambda x: 255 if x > 28 else 0).getbbox()
-          pad = 8
-          if bbox:
-              box = (max(0, bbox[0] - pad), max(0, bbox[1] - pad), min(w, bbox[2] + pad), min(h, bbox[3] + pad))
-              emblem = icon_src.crop(box)
-          else:
-              emblem = icon_src
-
-          def crisp_resize(src, target_px):
-              out = src.resize((target_px, target_px), Image.Resampling.LANCZOS)
-              return out.filter(ImageFilter.UnsharpMask(radius=0.8, percent=115, threshold=2))
-
-          legacy_sizes = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
-          }
-          for folder, sz in legacy_sizes.items():
-              bg = Image.new("RGBA", (sz, sz), (3, 3, 5, 255))
-              inner = int(sz * 0.90)
-              scaled = crisp_resize(emblem, inner)
-              bg.paste(scaled, ((sz - inner) // 2, (sz - inner) // 2), scaled)
-              bg.save(f"app/res/{folder}/ic_launcher.png", "PNG")
-
-          fg_sizes = {
-              "mipmap-mdpi": 108,
-              "mipmap-hdpi": 162,
-              "mipmap-xhdpi": 216,
-              "mipmap-xxhdpi": 324,
-              "mipmap-xxxhdpi": 432,
-          }
-          for folder, sz in fg_sizes.items():
-              canvas = Image.new("RGBA", (sz, sz), (3, 3, 5, 255))
-              inner = int(sz * 0.62)
-              scaled = crisp_resize(emblem, inner)
-              canvas.paste(scaled, ((sz - inner) // 2, (sz - inner) // 2), scaled)
-              canvas.save(f"app/res/{folder}/ic_launcher_foreground.png", "PNG")
-          PY
-
-      - name: Compile, Package & Sign CapitalFX.apk
+      - name: Compile, Package & Sign APK
         run: |
           BT="$ANDROID_HOME/build-tools/34.0.0"
           ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
 
-          "$BT/aapt2" compile --dir app/res -o app/compiled_res.zip
+          "$BT/aapt2" compile --dir app/res -o app/res.zip
           "$BT/aapt2" link \
-            -o app/unsigned.apk \
             -I "$ANDROID_JAR" \
             --manifest app/AndroidManifest.xml \
             --java app/gen \
-            --min-sdk-version 24 \
-            --target-sdk-version 34 \
-            --version-code 4 \
-            --version-name 1.3 \
-            --auto-add-overlay \
-            app/compiled_res.zip
+            -o app/unsigned.apk \
+            app/res.zip
 
-          javac --release 8 -cp "$ANDROID_JAR" -d app/obj \
+          javac -source 11 -target 11 \
+            -classpath "$ANDROID_JAR" \
+            -d app/obj \
             app/gen/com/renallldyyy/capitalfx/R.java \
             app/src/com/renallldyyy/capitalfx/MainActivity.java
 
-          "$BT/d8" --release --min-api 24 --lib "$ANDROID_JAR" --output app/dex_out \
-            $(find app/obj -name '*.class')
+          "$BT/d8" --lib "$ANDROID_JAR" --output app/dex_out $(find app/obj -name "*.class")
 
-          cp app/unsigned.apk app/unaligned.apk
-          zip -j app/unaligned.apk app/dex_out/classes.dex
+          (cd app/dex_out && zip -u ../unsigned.apk classes.dex)
 
-          "$BT/zipalign" -p -f 4 app/unaligned.apk app/aligned.apk
+          "$BT/zipalign" -f -p 4 app/unsigned.apk app/aligned.apk
 
           keytool -genkeypair -v \
-            -keystore app/capitalfx.keystore \
-            -alias capitalfx \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass capitalfx123 -keypass capitalfx123 \
-            -dname "CN=CapitalFX, OU=Personal, O=CapitalFX, L=Jakarta, ST=Jakarta, C=ID"
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=CapitalFX,O=CapitalFX,C=ID"
 
           "$BT/apksigner" sign \
-            --ks app/capitalfx.keystore \
-            --ks-pass pass:capitalfx123 \
-            --key-pass pass:capitalfx123 \
+            --ks debug.keystore \
+            --ks-pass pass:android \
+            --key-pass pass:android \
             --out CapitalFX.apk \
             app/aligned.apk
 
-          ls -lh CapitalFX.apk
-
-      - name: Upload CapitalFX APK Artifact
+      - name: Upload CapitalFX APK
         uses: actions/upload-artifact@v4
         with:
           name: CapitalFX-APK
